@@ -1,5 +1,5 @@
 /* Network first, so updates arrive at once; the saved copy is only for bad reception. */
-const CACHE = 'nono-nana-v13';
+const CACHE = 'nono-nana-v14';
 const FILES = ['./', 'index.html', 'app.js', 'config.js', 'style.css', 'icon.png',
   'icon-192.png', 'icon-512.png', 'manifest.webmanifest',
   'leather-nono.jpg', 'leather-nana.jpg',

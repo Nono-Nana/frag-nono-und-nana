@@ -34,7 +34,9 @@ const T = {
     photos:'Fotos', choosePhoto:'Foto wählen', savingPhoto:'Foto wird gespeichert …', photoSaved:'Foto gespeichert.',
     photoHelp:'Tippe auf eine Person, um ihr Foto zu wählen.', you:'Du bist gefragt!', design:'Einband gestalten', saveCover:'Einband speichern',
     paper:'Hintergrund', startOver:'Neu anfangen? Die Zeichnung wird gelöscht.', undo:'Zurücknehmen',
-     discardDrawing:'Zeichnung verwerfen?', coverSaved:'Dein Einband ist gespeichert.',
+     discardDrawing:'Zeichnung verwerfen?', discardDrawing:'Zeichnung verwerfen?', coverSaved:'Dein Einband ist gespeichert.',
+    removeCover:'Einband entfernen', removeSure:'Die Zeichnung entfernen und nur den Ledereinband zeigen?',
+    coverRemoved:'Der Einband ist entfernt.', c_version:'Version des Skripts',
     install:'App installieren', installApple:'Unten auf „Teilen“ tippen, dann „Zum Home-Bildschirm“.',
     installOther:'Im Browser-Menü (⋮) „App installieren“ oder „Zum Startbildschirm hinzufügen“ wählen.',
     pasteLink:'Füge hier deinen persönlichen Link ein:', open:'Öffnen',
@@ -82,7 +84,9 @@ const T = {
     check:'Technical check', run:'Start test (speak for 3 seconds)', copy:'Copy report', back:'Back',
     save:'Save recording', c_record:'Recording supported', c_mic:'Microphone', c_local:'Storage on this phone',
     c_server:'Connection to Google', c_sheet:'Sheet', c_drive:'Save to Drive and read back', c_mail:'Email',
-    c_queue:'Nothing waiting to be sent' }
+    c_queue:'Nothing waiting to be sent', c_version:'Script version',
+    removeCover:'Remove cover', removeSure:'Remove the drawing and show just the leather binding?',
+    coverRemoved:'The cover has been removed.' }
 };
 const IDEAS = {
   de: ['Was war dein Lieblingsspiel als Kind?', 'Hattest du ein Haustier?', 'Was war dein Lieblingsessen?',
@@ -714,9 +718,25 @@ let coverFor = null;
 function coverButtons(own) {
   if (!own.includes(coverFor)) coverFor = own[0];
   return el('div', { className:'design' }, el('strong', { textContent:t('design') }),
-    own.length > 1 ? chips(own.map(k => [k, k, face(k)]), coverFor, k => { coverFor = k; }) : null,
+    own.length > 1 ? chips(own.map(k => [k, k, face(k)]), coverFor, k => { coverFor = k; render(); }) : null,
     el('div', { className:'turner' }, button('🎨 ' + t('draw'), () => openStudio(coverFor)),
-      pictureInput(t('upload'), file => openStudio(coverFor, file))));
+      pictureInput(t('upload'), file => openStudio(coverFor, file))),
+    removeCoverButton(coverFor));
+}
+/* Only there when the child has a drawing: takes the book back to plain leather. */
+function removeCoverButton(kid) {
+  if (!(data.photos || {})['cover:' + kid]) return null;
+  const b = button(`🗑 ${t('removeCover')}: ${kid}`, async () => {
+    if (!confirm(t('removeSure'))) return;
+    b.disabled = true;
+    try {
+      await api({ action:'photo', name:'cover:' + kid, remove:true });
+      delete data.photos['cover:' + kid];
+      studio = null; if (view === 'studio') view = null;
+      render(); status('coverRemoved'); sync();
+    } catch (e) { b.disabled = false; status('failed'); }
+  }, 'design');
+  return b;
 }
 
 /* ---- children design their own cover ---- */
@@ -815,7 +835,8 @@ function studioView() {
     el('div', { className:'turner' },
       button('↶ ' + t('undo'), () => { const last = studio.undo.pop(); if (last) c.putImageData(last, 0, 0); }),
       pictureInput(t('upload'), placePicture)),
-    save, el('div', { className:'row' }, button(t('back'), () => { if (!studio.changed || confirm(t('discardDrawing'))) leave(); }))];
+    save, removeCoverButton(kid),
+    el('div', { className:'row' }, button(t('back'), () => { if (!studio.changed || confirm(t('discardDrawing'))) leave(); }))].filter(Boolean);
 }
 
 /* The cover lifts off the shelf, opens, and a few pages flip by to reach the question.
@@ -951,7 +972,8 @@ function storiesView() {
   const redesign = isFamily() && (data.me.kids || []).includes(book);
   const owner = book;
   return [el('h2', { className:'booktitle', textContent:nameOf(book) }), top, ...inside,
-    redesign ? button(`🎨 ${t('design')}`, () => openStudio(owner), 'design') : null].filter(Boolean);
+    redesign ? button(`🎨 ${t('design')}`, () => openStudio(owner), 'design') : null,
+    redesign ? removeCoverButton(owner) : null].filter(Boolean);
 }
 
 /* ---- technical check ---- */
