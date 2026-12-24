@@ -8,7 +8,7 @@ const T = {
     record:'🎙 Aufnehmen', recordQ:'🎙 Frage aufnehmen', stop:'✓ Fertig', pause:'❚❚ Pause', resume:'● Weiter',
     again:'Nochmal aufnehmen', discard:'Diese Aufnahme löschen?', send:'Abschicken', type:'Lieber tippen',
     question:'Deine Frage', yourText:'Deine Worte', idea:'🎲 Eine Idee, bitte', asks:'fragt', tells:'erzählt',
-    together:'Wir antworten gemeinsam', bothTell:'Nono & Nana erzählen', read:'🔊 Vorlesen', skip:'Andere Frage zuerst', openAnswer:'🎙 Antworten', allOpen:'‹ Alle offenen Fragen', unfinished:'● Antwort noch nicht abgeschickt', left:'Offene Fragen:',
+    together:'Wir antworten gemeinsam', bothTell:'Nono & Nana erzählen', read:'🔊 Vorlesen', everyone:'Alle', openAnswer:'🎙 Antworten', allOpen:'‹ Alle offenen Fragen', unfinished:'● Antwort noch nicht abgeschickt', left:'Offene Fragen:',
     nothingOpen:'Alles beantwortet. Schön!', search:'Suchen', all:'Alle', loading:'Lädt …', isNew:'NEU',
     spoken:'Eine Sprachnachricht', listen:'▶ Anhören', listenAll:'▶ Alles anhören', shelf:'Alle Bücher',
     contents:'Inhalt', prev:'‹ Zurück', next:'Weiter ›', page:'Seite', emptyBook:'Noch keine Seiten. Stellt die erste Frage!',
@@ -52,7 +52,7 @@ const T = {
     record:'🎙 Record', recordQ:'🎙 Record question', stop:'✓ Done', pause:'❚❚ Pause', resume:'● Continue',
     again:'Record again', discard:'Delete this recording?', send:'Send', type:'Type instead',
     question:'Your question', yourText:'Your words', idea:'🎲 Give me an idea', asks:'asks', tells:'tells',
-    together:'We are answering together', bothTell:'Nono & Nana tell', read:'🔊 Read aloud', skip:'A different question first', openAnswer:'🎙 Answer', allOpen:'‹ All open questions', unfinished:'● Answer not sent yet', left:'Open questions:',
+    together:'We are answering together', bothTell:'Nono & Nana tell', read:'🔊 Read aloud', everyone:'Everyone', openAnswer:'🎙 Answer', allOpen:'‹ All open questions', unfinished:'● Answer not sent yet', left:'Open questions:',
     nothingOpen:'All answered. Lovely!', search:'Search', all:'All', loading:'Loading …', isNew:'NEW',
     spoken:'A voice message', listen:'▶ Listen', listenAll:'▶ Play everything', shelf:'All books',
     contents:'Contents', prev:'‹ Back', next:'Next ›', page:'Page', emptyBook:'No pages yet. Ask the first question!',
@@ -121,11 +121,12 @@ let data = cache && cache.data && cache.data.messages ? cache.data : null, synce
 let tab = null, view = null, recording = false, unsent = false, online = true, syncingNow = false;
 let shown = '', askTo = 'beide';
 let book = null, pageId = null, turn = '', replying = null, greeting = false;
-let openKey = null;                 // the open question Nono or Nana has picked from the list
+let openKey = null;                 // the open question picked from the list
+let openFor = '';                   // family: show only this child's questions ('' = everyone)
 const typed = new Map();            // half-typed answers, kept while looking at other questions
 const askKids = new Set();
 const pictures = new Map();         // photo file id -> data URL
-let pending = [], filter = '', query = '', skipped = 0, asker = localStorage.getItem('from') || '';
+let pending = [], filter = '', query = '', asker = localStorage.getItem('from') || '';
 const heard = new Set(json('heard', []));
 const sounds = new Map();           // audio already downloaded: file id -> object URL
 
@@ -563,10 +564,16 @@ function greetingCards() {
 }
 
 const openId = x => `${x.pg.id}:${x.person}`;
-/* Nono and Nana see all their open questions at once, newest first, and pick one. */
+/* All open questions at once, newest first; tap one to answer it. */
 function openList(list) {
+  // The family link covers several children: offer to show one child at a time.
+  const people = isFamily() ? mine().filter(p => list.some(x => x.person === p)) : [];
+  if (!people.includes(openFor)) openFor = '';
+  const filters = people.length > 1 ? chips([['', t('everyone')], ...people.map(p => [p, nameOf(p), face(p)])], openFor,
+    p => { openFor = p; render(); }) : null;
+  if (openFor) list = list.filter(x => x.person === openFor);
   const newest = [...list].sort((a, b) => String(b.q.date).localeCompare(String(a.q.date)));
-  return [el('h2', { textContent:`${t('left')} ${list.length}` }), ...newest.map(item => {
+  return [el('h2', { textContent:`${t('left')} ${list.length}` }), filters, ...newest.map(item => {
     const { pg, person, q } = item, again = pg.list.indexOf(q) > 0;
     const unfinished = el('p', { className:'unfinished', textContent:t('unfinished'), hidden:!typed.get(`r:${openId(item)}`) });
     draft.load(`r:${openId(item)}`).then(blob => { if (blob) unfinished.hidden = false; });
@@ -578,13 +585,13 @@ function openList(list) {
       q.audio.length ? el('div', { className:'row' }, playButton(q.audio, t('listen'))) : null,
       unfinished,
       button(t('openAnswer'), () => { openKey = openId(item); status(); render(); window.scrollTo(0, 0); }, 'primary'));
-  })];
+  })].filter(Boolean);
 }
 
 function todoView() {
   const list = todo();
-  const item = isFamily() ? list[skipped % list.length] : list.find(x => openId(x) === openKey);
-  const back = !isFamily() && item && button(t('allOpen'), () => {
+  const item = list.find(x => openId(x) === openKey);
+  const back = item && button(t('allOpen'), () => {
     if (recording) return;
     openKey = null; unsent = false; status(); render(); window.scrollTo(0, 0);
   });
@@ -601,8 +608,7 @@ function todoView() {
       say.lang = 'de-DE'; say.rate = 0.9;                // questions are written in German
       speechSynthesis.speak(say);
     });
-    out.push(...[isFamily() ? el('p', { className:'meta', textContent:`${t('left')} ${list.length}` }) : null,
-      el('div', { className:'card' },
+    out.push(el('div', { className:'card' },
         before.length ? el('details', {}, el('summary', { textContent:`${t('about')} ${pg.first.text || t('spoken')}` }),
           ...before.map((m, i) => message(pg, m, i))) : null,
         el('div', { className:'byline' }, face(q.from, nameOf(q.from), 'large'),
@@ -619,11 +625,7 @@ function todoView() {
             openKey = null;
             doneView(sent, 'thanks', list.length > 1
               ? button(`${t('questions')} →`, () => { view = null; render(); }, 'primary') : null);
-          } })),
-      isFamily() && list.length > 1 ? button(t('skip'), () => {
-        if (recording) return;
-        unsent = false; skipped++; render();             // the draft stays with its question
-      }) : null].filter(Boolean));
+          } })));
   } else out.push(el('p', { className:'done', textContent:t('nothingOpen') }));
 
   const waiting = pages().filter(pg => {
