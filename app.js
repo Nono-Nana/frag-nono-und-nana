@@ -8,7 +8,10 @@ const T = {
     record:'🎙 Aufnehmen', recordQ:'🎙 Frage aufnehmen', stop:'✓ Fertig', pause:'❚❚ Pause', resume:'● Weiter',
     again:'Nochmal aufnehmen', discard:'Diese Aufnahme löschen?', send:'Abschicken', type:'Lieber tippen',
     question:'Deine Frage', yourText:'Deine Worte', idea:'🎲 Eine Idee, bitte', asks:'fragt', tells:'erzählt',
-    together:'Wir antworten gemeinsam', bothTell:'Nono & Nana erzählen', read:'🔊 Vorlesen', everyone:'Alle', openAnswer:'🎙 Antworten', allOpen:'‹ Alle offenen Fragen', unfinished:'● Antwort noch nicht abgeschickt', left:'Offene Fragen:',
+    together:'Wir antworten gemeinsam', bothTell:'Nono & Nana erzählen', read:'🔊 Vorlesen', everyone:'Alle', giveHeart:'Gern gehört', whoseHeart:'Von wem ist das Herz?', heartSent:'❤️ Dein Herz ist unterwegs.',
+    likedYourAnswer:'{who} gefällt deine Antwort', likedYourGreeting:'{who} gefällt dein Gruss',
+    likedAnswer:'{who} gefällt die Antwort von {of}', likedGreeting:'{who} gefällt der Gruss von {of}',
+    greetingFor:'Für', broke:'Hier ist etwas schiefgelaufen. Deine Aufnahmen sind sicher.', reload:'Neu laden', openAnswer:'🎙 Antworten', allOpen:'‹ Alle offenen Fragen', unfinished:'● Antwort noch nicht abgeschickt', left:'Offene Fragen:',
     nothingOpen:'Alles beantwortet. Schön!', search:'Suchen', all:'Alle', loading:'Lädt …', isNew:'NEU',
     spoken:'Eine Sprachnachricht', listen:'▶ Anhören', listenAll:'▶ Alles anhören', shelf:'Alle Bücher',
     contents:'Inhalt', prev:'‹ Zurück', next:'Weiter ›', page:'Seite', emptyBook:'Noch keine Seiten. Stellt die erste Frage!',
@@ -52,7 +55,10 @@ const T = {
     record:'🎙 Record', recordQ:'🎙 Record question', stop:'✓ Done', pause:'❚❚ Pause', resume:'● Continue',
     again:'Record again', discard:'Delete this recording?', send:'Send', type:'Type instead',
     question:'Your question', yourText:'Your words', idea:'🎲 Give me an idea', asks:'asks', tells:'tells',
-    together:'We are answering together', bothTell:'Nono & Nana tell', read:'🔊 Read aloud', everyone:'Everyone', openAnswer:'🎙 Answer', allOpen:'‹ All open questions', unfinished:'● Answer not sent yet', left:'Open questions:',
+    together:'We are answering together', bothTell:'Nono & Nana tell', read:'🔊 Read aloud', everyone:'Everyone', giveHeart:'Liked it', whoseHeart:'Whose heart is it?', heartSent:'❤️ Your heart is on its way.',
+    likedYourAnswer:'{who} liked your answer', likedYourGreeting:'{who} liked your greeting',
+    likedAnswer:"{who} liked {of}'s answer", likedGreeting:"{who} liked {of}'s greeting",
+    greetingFor:'For', broke:'Something went wrong here. Your recordings are safe.', reload:'Reload', openAnswer:'🎙 Answer', allOpen:'‹ All open questions', unfinished:'● Answer not sent yet', left:'Open questions:',
     nothingOpen:'All answered. Lovely!', search:'Search', all:'All', loading:'Loading …', isNew:'NEW',
     spoken:'A voice message', listen:'▶ Listen', listenAll:'▶ Play everything', shelf:'All books',
     contents:'Contents', prev:'‹ Back', next:'Next ›', page:'Page', emptyBook:'No pages yet. Ask the first question!',
@@ -98,7 +104,7 @@ const IDEAS = {
 };
 const MAX_SECONDS = 15 * 60, REFRESH_MS = 60000, TIMEOUT_MS = 90000;
 // Errors that a retry cannot fix.
-const PERMANENT = ['page', 'to', 'from', 'mime', 'size', 'empty', 'id'];
+const PERMANENT = ['page', 'to', 'from', 'mime', 'size', 'empty', 'id', 'target'];
 
 let lang = localStorage.getItem('lang') || 'de';
 const hashKey = new URLSearchParams(location.hash.slice(1)).get('k');
@@ -226,15 +232,19 @@ async function cycle() {
       try { await api(item); await unqueue(item.uploadId); }
       catch (e) {
         if (!e.server || !PERMANENT.includes(e.message)) throw e;
-        await queue({ ...item, failed:e.message });      // keep it, but do not block the others
+        if (item.action === 'heart') await unqueue(item.uploadId);
+        else await queue({ ...item, failed:e.message });  // keep it, but do not block the others
       }
     }
     const out = await api({ action:'list' });
-    data = { me:out.me, messages:out.messages, kids:out.kids, people:out.people, photos:out.photos };
+    data = { me:out.me, messages:out.messages, kids:out.kids, people:out.people, photos:out.photos, v:out.version };
     syncedAt = Date.now(); online = true;
     try { localStorage.setItem(cacheName, JSON.stringify({ data, at:syncedAt })); } catch (e) {}
   } catch (e) {
     online = false;
+    // No signal is normal. Anything else is worth knowing about.
+    const noSignal = e.name === 'TimeoutError' || (e.name === 'TypeError' && /fetch|network|load failed/i.test(e.message));
+    if (!e.server && !noSignal && navigator.onLine) window.noteError?.('sync', e);
     if (e.message === 'auth') { data = null; localStorage.removeItem(cacheName); status('link'); }
   }
   pending = await outbox();
@@ -284,7 +294,7 @@ function recorder({ label, draftId, onChange }) {
       const type = ['audio/mp4;codecs=mp4a.40.2', 'audio/webm;codecs=opus', 'audio/mp4', 'audio/webm']
         .find(x => MediaRecorder.isTypeSupported(x));
       media = new MediaRecorder(stream, { mimeType:type, audioBitsPerSecond:64000 });
-    } catch (e) { stream?.getTracks().forEach(x => x.stop()); status('mic'); return; }
+    } catch (e) { stream?.getTracks().forEach(x => x.stop()); window.noteError?.('microphone', e); status('mic'); return; }
     status(); $('speaker').pause();
     const chunks = [];
     let timer = null, lock = null, seconds = 0;
@@ -381,7 +391,55 @@ function todo() {
   return out;
 }
 /* Greetings sit outside the books: newest first, shown to Nono and Nana. */
-const greetings = () => isFamily() ? [] : data.messages.filter(m => m.kind === 'gruss' && covers(m.to, data.me.role)).reverse();
+const greetings = () => {
+  const groups = new Map();         // one card, even if it went to several children
+  for (const m of data.messages) {
+    if (m.kind !== 'gruss' || isMine(m.from) || !isMine(m.to)) continue;
+    const same = `${m.from}|${m.date}|${m.audio.join()}|${m.text}`;
+    if (groups.has(same)) groups.get(same).names.push(m.to);
+    else groups.set(same, { ...m, names:[m.to] });
+  }
+  return [...groups.values()].reverse();
+};
+/* A new script is needed for hearts and for greetings from Nono and Nana. */
+const newer = () => Number(data && data.v) >= 4;
+
+/* ---- hearts: "I liked listening to this" ---- */
+async function sendHeart(m, from) {
+  await queue({ action:'heart', uploadId:newId(), target:m.id, from });
+  pending = await outbox();
+  render(); status('heartSent');
+  sync();
+}
+function hearts(m) {
+  if (!newer()) return null;
+  const given = [...new Set([...data.messages.filter(x => x.kind === 'herz' && x.text === m.id),
+    ...pending.filter(p => p.action === 'heart' && p.target === m.id)].map(x => x.from))];
+  const names = given.length ? el('p', { className:'hearts', textContent:'❤️ ' + given.map(nameOf).join(', ') }) : null;
+  if (isMine(m.from)) return names;
+  const left = (isFamily() ? data.me.kids || [] : [data.me.role]).filter(p => !given.includes(p));
+  if (!left.length) return names;
+  const box = el('div', { className:'heartrow' });
+  box.append(...[names, button('🤍 ' + t('giveHeart'), () => {
+    if (left.length === 1) return sendHeart(m, left[0]);
+    box.replaceChildren(el('p', { className:'meta', textContent:t('whoseHeart') }),
+      chips(left.map(p => [p, p, face(p)]), null, p => sendHeart(m, p)));
+  }, 'heart')].filter(Boolean));
+  return box;
+}
+/* Hearts received since last time. */
+function heartCards() {
+  const own = new Map(data.messages.filter(m => m.kind !== 'herz' && isMine(m.from)).map(m => [m.id, m]));
+  const news = data.messages.filter(h => h.kind === 'herz' && own.has(h.text) && !heard.has(h.id)).slice(-5).reverse();
+  if (!news.length) return null;
+  setTimeout(() => markSeen(news.map(h => h.id)), 6000);
+  return el('section', {}, ...news.map(h => {
+    const m = own.get(h.text), what = m.kind === 'gruss' ? 'Greeting' : 'Answer';
+    const words = t((isFamily() ? 'liked' : 'likedYour') + what)
+      .replace('{who}', nameOf(h.from)).replace('{of}', nameOf(m.from));
+    return el('div', { className:'card liked' }, face(h.from, nameOf(h.from)), el('strong', { textContent:`❤️ ${words}` }));
+  }));
+}
 /* A person's book holds the conversations in which they were asked and have answered. */
 const bookPages = owner => pages().filter(pg => covers(pg.first.to, owner)
   && pg.list.some(m => m.kind === 'antwort' && covers(m.from, owner)));
@@ -435,7 +493,7 @@ async function playAll(ids, play, label) {
       speaker.onended = next;
       await speaker.play().catch(() => {});
       markSeen([id]);
-    } catch (e) { status('failed'); }
+    } catch (e) { window.noteError?.('playback', e); status('failed'); }
     play.textContent = label;
   };
   await next();
@@ -484,7 +542,8 @@ function message(pg, m, i) {
   return el('div', { className:'message ' + m.kind },
     bubble(m.from, verb),
     m.text ? el('p', { className:'q', textContent:m.text }) : null,
-    m.audio.length ? playButton(m.audio, t('listen'), m.kind === 'antwort' ? 'primary' : '') : null);
+    m.audio.length ? playButton(m.audio, t('listen'), m.kind === 'antwort' ? 'primary' : '') : null,
+    m.kind === 'antwort' ? hearts(m) : null);
 }
 const heading = pg => [
   el('p', { className:'meta', textContent:`${nameOf(pg.first.from)} → ${nameOf(pg.first.to)} · ${
@@ -495,7 +554,8 @@ const heading = pg => [
 /* ---- the screens ---- */
 function askView() {
   const label = k => el('label', { textContent:t(k) });
-  const hello = isFamily() && greeting;              // a greeting instead of a question
+  const both = isFamily() || newer();
+  const hello = both && greeting;                    // a greeting instead of a question
   let fields, check, from;
   if (isFamily()) {
     const kids = [...(data.me.kids || []), data.me.name];
@@ -524,12 +584,12 @@ function askView() {
       return b;
     }));
     draw();
-    fields = [label('whichKids'), row];
+    fields = [label(hello ? 'greetsFor' : 'whichKids'), row];
     check = () => askKids.size ? null : 'needWhom';
     from = () => ({ to:[...askKids] });
   }
   const draftId = hello ? 'greet' : 'ask';
-  const mode = isFamily() ? chips([[false, t('askMode')], [true, t('greetMode')]], greeting,
+  const mode = both ? chips([[false, t('askMode')], [true, t('greetMode')]], greeting,
     v => { if (!recording) { greeting = v; unsent = false; status(); render(); } }) : null;
   return [mode, el('div', { className:'card' },
     hello ? el('p', { className:'meta', textContent:t('greetHelp') }) : null, ...fields,
@@ -552,9 +612,11 @@ function greetingCards() {
     isNew(m) ? el('span', { className:'badge', textContent:t('isNew') }) : null,
     el('div', { className:'byline' }, face(m.from, nameOf(m.from)), el('div', {},
       el('h2', { textContent:nameOf(m.from) }),
-      el('p', { className:'meta', textContent:new Date(m.date).toLocaleDateString(lang) }))),
+      el('p', { className:'meta', textContent:new Date(m.date).toLocaleDateString(lang) +
+        (isFamily() ? ` · ${t('greetingFor')} ${m.names.map(nameOf).join(', ')}` : '') }))),
     m.text ? el('p', { className:'q', textContent:m.text }) : null,
-    m.audio.length ? playButton(m.audio, t('listen'), 'primary') : null);
+    m.audio.length ? playButton(m.audio, t('listen'), 'primary') : null,
+    hearts(m));
   const written = all.filter(m => !m.audio.length && isNew(m)).map(m => m.id);
   if (written.length) setTimeout(() => markSeen(written), 4000);
   // New ones and the latest stay in view; the rest are folded away.
@@ -595,7 +657,7 @@ function todoView() {
     if (recording) return;
     openKey = null; unsent = false; status(); render(); window.scrollTo(0, 0);
   });
-  const out = [back ? el('div', { className:'row' }, back) : greetingCards()].filter(Boolean);
+  const out = (back ? [el('div', { className:'row' }, back)] : [heartCards(), greetingCards()]).filter(Boolean);
   if (list.length && !item) out.push(...openList(list));
   else if (list.length) {
     const { pg, person, q } = item;
@@ -692,7 +754,7 @@ function photosView() {
         data.photos[name] = out.id;
         render(); status('photoSaved');
         sync();
-      } catch (e) { status('failed'); }
+      } catch (e) { window.noteError?.('photo', e); status('failed'); }
     };
     const tile = el('label', { className:'tile' }, face(name, label, 'large'),
       el('strong', { textContent:label }), el('span', { className:'meta', textContent:t('choosePhoto') }), input);
@@ -769,7 +831,7 @@ function removeCoverButton(kid) {
       delete data.photos['cover:' + kid];
       studio = null; if (view === 'studio') view = null;
       render(); status('coverRemoved'); sync();
-    } catch (e) { b.disabled = false; status('failed'); }
+    } catch (e) { window.noteError?.('remove cover', e); b.disabled = false; status('failed'); }
   }, 'design');
   return b;
 }
@@ -787,7 +849,7 @@ async function placePicture(file) {
     const scale = Math.min(420 / img.naturalWidth, 744 / img.naturalHeight);
     const w = img.naturalWidth * scale, h = img.naturalHeight * scale;
     studio.c.drawImage(img, (420 - w) / 2, (744 - h) / 2, w, h);
-  } catch (e) { status('failed'); } finally { URL.revokeObjectURL(url); }
+  } catch (e) { window.noteError?.('picture', e); status('failed'); } finally { URL.revokeObjectURL(url); }
 }
 function pictureInput(label, onFile) {
   const input = el('input', { type:'file', accept:'image/*', className:'hidden-input' });
@@ -859,7 +921,7 @@ function studioView() {
       await keepPicture(out.id, 'data:image/jpeg;base64,' + base64);
       data.photos['cover:' + kid] = out.id;
       leave(); status('coverSaved'); sync();
-    } catch (e) { save.disabled = false; status('failed'); }    // the drawing stays on screen
+    } catch (e) { window.noteError?.('save cover', e); save.disabled = false; status('failed'); }    // the drawing stays on screen
   }, 'primary');
   return [el('h2', { textContent:`${t('design')}: ${kid}` }), canvas, tools,
     el('label', { textContent:t('paper') }),
@@ -1092,7 +1154,7 @@ function drawTabs() {
   const fresh = freshPages().length, open = todo().length;
   const tabs = isFamily() ? [['ask', t('ask')], ['todo', t('forYou')], ['stories', t('books')]]
     : [['todo', t('questions')], ['ask', t('askKids')], ['stories', t('ourBooks')]];
-  if (!tab) tab = !isFamily() || open ? 'todo' : fresh ? 'stories' : 'ask';
+  if (!tab) tab = !isFamily() || open || greetings().some(isNew) ? 'todo' : fresh ? 'stories' : 'ask';
   $('tabs').replaceChildren(...tabs.map(([name, label]) => {
     const b = button(label, () => {
       if (recording) return;
@@ -1104,7 +1166,17 @@ function drawTabs() {
     return b;
   }));
 }
+/* If a screen cannot be drawn, say so and keep the rest of the app usable. */
 function render() {
+  try { draw(); }
+  catch (e) {
+    window.noteError?.(`screen ${view || tab}`, e);
+    view = null; openKey = null;
+    $('view').replaceChildren(el('div', { className:'card done broke' }, el('p', { textContent:t('broke') }),
+      button(t('reload'), () => location.reload(), 'primary')));
+  }
+}
+function draw() {
   document.documentElement.lang = lang;
   $('lang').textContent = lang === 'de' ? 'EN' : 'DE';
   $('check').textContent = '🛠 ' + t('check');
@@ -1157,3 +1229,4 @@ navigator.storage?.persist?.().catch(() => {});
   if (!key) return status('link');
   await sync();
 })();
+window.appStarted = true;             // errors.js shows a message if this line is never reached

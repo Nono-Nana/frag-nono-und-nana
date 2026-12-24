@@ -1,6 +1,6 @@
 /* Network first, so updates arrive at once; the saved copy is only for bad reception. */
-const CACHE = 'nono-nana-v16';
-const FILES = ['./', 'index.html', 'app.js', 'config.js', 'style.css', 'icon.png',
+const CACHE = 'nono-nana-v17';
+const FILES = ['./', 'index.html', 'app.js', 'errors.js', 'config.js', 'style.css', 'icon.png',
   'icon-192.png', 'icon-512.png', 'manifest.webmanifest',
   'leather-nono.jpg', 'leather-nana.jpg',
   'leather-c1.jpg', 'leather-c2.jpg', 'leather-c3.jpg', 'leather-c4.jpg', 'leather-c5.jpg', 'leather-c6.jpg', 'leather-c7.jpg', 'paper.jpg', 'wood.jpg',

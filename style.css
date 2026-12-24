@@ -287,3 +287,9 @@ div.design > strong { display:block; margin-bottom:.3rem; }
 /* ---- all open questions ---- */
 .card.open > button, .card.open .row button { width:100%; }
 .unfinished { color:var(--accent); font-weight:700; }
+
+/* ---- hearts ---- */
+.hearts { margin:.4rem 0; font-weight:700; }
+.heartrow { text-align:center; }
+button.heart { min-height:3rem; margin:.3rem 0; }
+.card.liked { display:flex; align-items:center; gap:.8rem; }
