@@ -283,3 +283,7 @@ div.design { margin:.8rem 0; text-align:center; }
 .c7, [data-book="c7"] { --leather:#7d3a24; --cover:url(leather-c7.jpg); --spine:url(spine-c7.jpg); }
 button.spine.small { flex:0 1 3.9rem; min-width:0; }
 div.design > strong { display:block; margin-bottom:.3rem; }
+
+/* ---- all open questions ---- */
+.card.open > button, .card.open .row button { width:100%; }
+.unfinished { color:var(--accent); font-weight:700; }

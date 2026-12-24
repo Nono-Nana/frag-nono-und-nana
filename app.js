@@ -8,7 +8,7 @@ const T = {
     record:'🎙 Aufnehmen', recordQ:'🎙 Frage aufnehmen', stop:'✓ Fertig', pause:'❚❚ Pause', resume:'● Weiter',
     again:'Nochmal aufnehmen', discard:'Diese Aufnahme löschen?', send:'Abschicken', type:'Lieber tippen',
     question:'Deine Frage', yourText:'Deine Worte', idea:'🎲 Eine Idee, bitte', asks:'fragt', tells:'erzählt',
-    together:'Wir antworten gemeinsam', bothTell:'Nono & Nana erzählen', read:'🔊 Vorlesen', skip:'Andere Frage zuerst', left:'Offene Fragen:',
+    together:'Wir antworten gemeinsam', bothTell:'Nono & Nana erzählen', read:'🔊 Vorlesen', skip:'Andere Frage zuerst', openAnswer:'🎙 Antworten', allOpen:'‹ Alle offenen Fragen', unfinished:'● Antwort noch nicht abgeschickt', left:'Offene Fragen:',
     nothingOpen:'Alles beantwortet. Schön!', search:'Suchen', all:'Alle', loading:'Lädt …', isNew:'NEU',
     spoken:'Eine Sprachnachricht', listen:'▶ Anhören', listenAll:'▶ Alles anhören', shelf:'Alle Bücher',
     contents:'Inhalt', prev:'‹ Zurück', next:'Weiter ›', page:'Seite', emptyBook:'Noch keine Seiten. Stellt die erste Frage!',
@@ -52,7 +52,7 @@ const T = {
     record:'🎙 Record', recordQ:'🎙 Record question', stop:'✓ Done', pause:'❚❚ Pause', resume:'● Continue',
     again:'Record again', discard:'Delete this recording?', send:'Send', type:'Type instead',
     question:'Your question', yourText:'Your words', idea:'🎲 Give me an idea', asks:'asks', tells:'tells',
-    together:'We are answering together', bothTell:'Nono & Nana tell', read:'🔊 Read aloud', skip:'A different question first', left:'Open questions:',
+    together:'We are answering together', bothTell:'Nono & Nana tell', read:'🔊 Read aloud', skip:'A different question first', openAnswer:'🎙 Answer', allOpen:'‹ All open questions', unfinished:'● Answer not sent yet', left:'Open questions:',
     nothingOpen:'All answered. Lovely!', search:'Search', all:'All', loading:'Loading …', isNew:'NEW',
     spoken:'A voice message', listen:'▶ Listen', listenAll:'▶ Play everything', shelf:'All books',
     contents:'Contents', prev:'‹ Back', next:'Next ›', page:'Page', emptyBook:'No pages yet. Ask the first question!',
@@ -121,6 +121,8 @@ let data = cache && cache.data && cache.data.messages ? cache.data : null, synce
 let tab = null, view = null, recording = false, unsent = false, online = true, syncingNow = false;
 let shown = '', askTo = 'beide';
 let book = null, pageId = null, turn = '', replying = null, greeting = false;
+let openKey = null;                 // the open question Nono or Nana has picked from the list
+const typed = new Map();            // half-typed answers, kept while looking at other questions
 const askKids = new Set();
 const pictures = new Map();         // photo file id -> data URL
 let pending = [], filter = '', query = '', skipped = 0, asker = localStorage.getItem('from') || '';
@@ -446,7 +448,12 @@ function playButton(ids, label, cls) {
 function composer({ draftId, record, send = t('send'), label = t('yourText'), ideas, extra, check, deliver }) {
   let audio = null;
   const text = el('textarea', { id:'text', rows:3, ariaLabel:label });
-  const typing = el('details', {}, el('summary', { textContent:t('type') }), text,
+  const answering = draftId.startsWith('r:');
+  if (answering) {
+    text.value = typed.get(draftId) || '';
+    text.oninput = () => typed.set(draftId, text.value);
+  }
+  const typing = el('details', { open:!!text.value }, el('summary', { textContent:t('type') }), text,
     ideas ? button(t('idea'), () => {
       const rest = IDEAS[lang].filter(x => x !== text.value);
       text.value = rest[Math.floor(Math.random() * rest.length)];
@@ -458,7 +465,7 @@ function composer({ draftId, record, send = t('send'), label = t('yourText'), id
     if (!text.value.trim() && !audio) return status('needQ');
     go.disabled = true;
     const item = { action:'post', uploadId:newId(), text:text.value, ...(audio ? await audioFields(audio) : {}) };
-    text.value = '';
+    text.value = ''; typed.delete(draftId);
     await deliver(item);
   }, 'primary');
   return el('div', {},
@@ -555,11 +562,36 @@ function greetingCards() {
     rest.length ? el('details', {}, el('summary', { textContent:`${t('olderG')} (${rest.length})` }), ...rest.map(card)) : null);
 }
 
+const openId = x => `${x.pg.id}:${x.person}`;
+/* Nono and Nana see all their open questions at once, newest first, and pick one. */
+function openList(list) {
+  const newest = [...list].sort((a, b) => String(b.q.date).localeCompare(String(a.q.date)));
+  return [el('h2', { textContent:`${t('left')} ${list.length}` }), ...newest.map(item => {
+    const { pg, person, q } = item, again = pg.list.indexOf(q) > 0;
+    const unfinished = el('p', { className:'unfinished', textContent:t('unfinished'), hidden:!typed.get(`r:${openId(item)}`) });
+    draft.load(`r:${openId(item)}`).then(blob => { if (blob) unfinished.hidden = false; });
+    const asks = again ? t('followAsk') : t('asks') + (q.from === 'Die Familie' ? '' : ` ${nameOf(person)}`);
+    return el('div', { className:'card open' },
+      el('div', { className:'byline' }, face(q.from, nameOf(q.from)), el('h2', { textContent:`${nameOf(q.from)} ${asks}:` })),
+      again ? el('p', { className:'meta', textContent:`${t('about')} ${pg.first.text || t('spoken')}` }) : null,
+      el('p', { className:'q', textContent:q.text || t('spoken') }),
+      q.audio.length ? el('div', { className:'row' }, playButton(q.audio, t('listen'))) : null,
+      unfinished,
+      button(t('openAnswer'), () => { openKey = openId(item); status(); render(); window.scrollTo(0, 0); }, 'primary'));
+  })];
+}
+
 function todoView() {
   const list = todo();
-  const out = [greetingCards()].filter(Boolean);
-  if (list.length) {
-    const { pg, person, q } = list[skipped % list.length];
+  const item = isFamily() ? list[skipped % list.length] : list.find(x => openId(x) === openKey);
+  const back = !isFamily() && item && button(t('allOpen'), () => {
+    if (recording) return;
+    openKey = null; unsent = false; status(); render(); window.scrollTo(0, 0);
+  });
+  const out = [back ? el('div', { className:'row' }, back) : greetingCards()].filter(Boolean);
+  if (list.length && !item) out.push(...openList(list));
+  else if (list.length) {
+    const { pg, person, q } = item;
     const before = pg.list.slice(0, pg.list.indexOf(q));
     const together = el('input', { type:'checkbox' });
     const asked = q.from === 'Die Familie' ? '' : ` ${nameOf(person)}`;
@@ -569,7 +601,7 @@ function todoView() {
       say.lang = 'de-DE'; say.rate = 0.9;                // questions are written in German
       speechSynthesis.speak(say);
     });
-    out.push(el('p', { className:'meta', textContent:`${t('left')} ${list.length}` }),
+    out.push(...[isFamily() ? el('p', { className:'meta', textContent:`${t('left')} ${list.length}` }) : null,
       el('div', { className:'card' },
         before.length ? el('details', {}, el('summary', { textContent:`${t('about')} ${pg.first.text || t('spoken')}` }),
           ...before.map((m, i) => message(pg, m, i))) : null,
@@ -584,13 +616,14 @@ function todoView() {
           deliver:async item => {
             const sent = await submit({ ...item, kind:'antwort', page:pg.id, to:q.from,
               ...(isFamily() ? { from:person } : { together:together.checked }) }, `r:${pg.id}:${person}`);
+            openKey = null;
             doneView(sent, 'thanks', list.length > 1
               ? button(`${t('questions')} →`, () => { view = null; render(); }, 'primary') : null);
           } })),
-      list.length > 1 ? button(t('skip'), () => {
+      isFamily() && list.length > 1 ? button(t('skip'), () => {
         if (recording) return;
         unsent = false; skipped++; render();             // the draft stays with its question
-      }) : null);
+      }) : null].filter(Boolean));
   } else out.push(el('p', { className:'done', textContent:t('nothingOpen') }));
 
   const waiting = pages().filter(pg => {
@@ -1061,7 +1094,7 @@ function drawTabs() {
   $('tabs').replaceChildren(...tabs.map(([name, label]) => {
     const b = button(label, () => {
       if (recording) return;
-      tab = name; view = null; book = null; replying = null; unsent = false; status(); render();
+      tab = name; view = null; book = null; replying = null; openKey = null; unsent = false; status(); render();
     });
     const count = name === 'stories' ? fresh : name === 'todo' ? open + greetings().filter(isNew).length : 0;
     if (count) b.append(' ', el('span', { className:'badge', textContent:count }));
